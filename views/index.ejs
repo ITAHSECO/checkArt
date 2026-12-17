@@ -52,7 +52,14 @@
           <% datos.forEach(function(fila) { %>
             <tr>
               <% Object.entries(fila).forEach(function([key, valor]) { %>
-                <% if (key === 'Vencido') { %>
+                <% if (key === 'Existe') { %>
+                  <% var siExiste = (valor === true || valor === 1 || valor === '1'); %>
+                  <td class="text-center">
+                    <span class="badge <%= siExiste ? 'bg-success' : 'bg-danger' %>">
+                      <%= siExiste ? 'Existe' : 'No Existe' %>
+                    </span>
+                  </td>
+                <% } else if (key === 'Vencido') { %>
                   <td class="text-center"><%= valor ? '🔴' : '🟢' %></td>
                 <% } else { %>
                   <td><%= valor %></td>

@@ -189,3 +189,77 @@ git check-ignore -v checkArt/app.js   # -> .gitignore:8:checkArt/
 git -C checkArt status --short        # sus propios cambios
 ```
 
+---
+
+## 10. Cambios aplicados (2026-11-10) — columna `Existe` + badge
+
+Pedido: *"solo quiero que se notifique con un badge si el articulo existe o no en la tabla
+AL0007ARTI"* (antes: `Existe=true` si esta registrado y, si no hay datos en las otras
+tablas, devolver 0; `Existe=false` si no esta, devolviendo 0 en todo).
+
+### 10.1 El problema de fondo
+
+`AL0007ARTI` es la **tabla conductora** del `FROM`, asi que un articulo que no esta en el
+catalogo **no genera fila** (hoy: "No se encontraron resultados"). Ademas, el filtro
+`EXISTENCIA > 0` oculta los articulos registrados sin stock:
+
+| Dato | Valor |
+|---|---|
+| Articulos en `AL0007ARTI` | 13 046 |
+| Aparecen hoy (con stock > 0) | 2 910 |
+| **Ocultos** por `EXISTENCIA > 0` | **11 753** (10 116 sin stock alguno) |
+
+### 10.2 Diseño: 3 ramas `UNION ALL` mutuamente excluyentes
+
+| Rama | Cuando entra | `Existe` | Filas |
+|---|---|---|---|
+| **1** | articulos con `EXISTENCIA > 0` | 1 | **Identica al SP original** (mismo WHERE, mismo volumen, mismo rendimiento) |
+| **2** | registrado en `AL0007ARTI` pero **sin stock alguno**, y se busco su **codigo exacto** | 1 | **1 sola fila colapsada** con `EXISTENCIA = 0` (sin desglose de series/almacenes) |
+| **3** | **no** registrado en `AL0007ARTI`, codigo buscado sin coincidencia (ni por prefijo en `AR_CCODIGO` ni en `AR_CCODIG2`) | 0 | **1 sola fila** con todo en 0 / vacio |
+
+**Por que la rama 2 es una sola fila**: hay articulos con hasta **1379 series**. Medido
+en dev, abrir el desglose hizo pasar `21895-1386` de **353 filas / 15,9 s** a **1379
+filas / 82 s**. Con la fila colapsada, `21896-20X` (641 series, sin stock) sale en **1
+fila / 97 ms**.
+
+Por **descripcion** no se inventa codigo: si no hay coincidencias sigue saliendo
+"No se encontraron resultados" (mismo comportamiento de siempre).
+
+### 10.3 Archivos
+
+| Archivo | Cambio |
+|---|---|
+| `sql/patch_qinventario_existe.sql` | `ALTER PROCEDURE` con las 3 ramas + columna `Existe` |
+| `sql/backup/QINVENTARIO_antes_existe*.sql` | respaldo de la version previa (la que ya tenia `@descripcion`) |
+| `app.js` | `'Existe': 'Existe'` **primero** en el `mapa` (columna 1 de la tabla) |
+| `views/index.ejs` | badge `<span class="badge bg-success">Existe</span>` / `bg-danger` **No Existe** |
+
+> ⚠️ El alias del SP es `'Existe'` (con mayuscula inicial). En el `mapa` de `app.js` la
+> clave debe ser exactamente `'Existe'`: como es un lookup de objeto en JS, `'EXISTE'`
+> devuelve `undefined` y la columna se descarta en silencio (fallo encontrado en la
+> primera corrida del E2E).
+
+### 10.4 Pruebas
+
+**SP** (`Temp\opencode\test_qinv_existe.js`, transacción + `ROLLBACK`, 18/18):
+
+- `Existe=1` para articulo con stock; misma cantidad de filas que antes en **todos** los
+  casos normales (prefijo, descripcion, serie/lote).
+- Articulo registrado **sin stock** → 1 fila colapsada con `EXISTENCIA=0` y `Existe=1`.
+- Codigo **inexistente** → exactamente 1 fila, `Existe=0`, `CODIGO` = el buscado, todo lo
+  demas en 0/vacio.
+- Rendimiento: `21895-1386` **353 → 353 filas** (sin cambios), `21896-20X` **0 → 1** en
+  97 ms, `302411111` **0 → 1** en 79 ms.
+- Compatibilidad: ejecutar sin `@descripcion` (app vieja) sigue funcionando.
+- Rollback verificado por sha1.
+
+**E2E** (`Temp\opencode\test_checkart_e2e.js`, app real por HTTP): **16/16**, incluyendo
+los 3 badge (verde con stock, verde sin stock + `EXISTENCIA=0`, rojo `No Existe`).
+
+### 10.5 Despliegue
+
+- **dev `192.168.1.100`**: ✅ aplicado y con smoke test OK (sha1 `ed8128b9…`).
+- **prod `192.168.1.251`**: ⏳ pendiente → ejecutar `sql/patch_qinventario_existe.sql`
+  con respaldo previo, **antes** de desplegar `app.js` / `views/index.ejs`.
+
+

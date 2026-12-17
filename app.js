@@ -54,6 +54,7 @@ app.post('/consultar', async (req, res) => {
       .execute('QINVENTARIO');
     console.log('Filas devueltas:', result.recordset.length);
     const mapa = {
+      'Existe': 'Existe',
       'ALMACEN': 'Almacen',
       'MARCA': 'Marca',
       'CATEGORIA': 'Categoria',
