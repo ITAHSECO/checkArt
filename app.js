@@ -23,19 +23,34 @@ const dbConfig = {
   }
 };
 
+const vacio = (v) => !v || !String(v).trim();
+
 app.get('/', (req, res) => {
-  res.render('index', { datos: null, articulo: '', serieLote: '' });
+  res.render('index', { datos: null, articulo: '', serieLote: '', descripcion: '' });
 });
 
 app.post('/consultar', async (req, res) => {
-  const { txtArticulo, txtSerieLote } = req.body;
+  const { txtArticulo, txtSerieLote, txtDescripcion } = req.body;
+  const articulo = String(txtArticulo || '').trim();
+  const serieLote = String(txtSerieLote || '').trim();
+  const descripcion = String(txtDescripcion || '').trim();
+
+  // Criterio minimo: sin nada, QINVENTARIO tendria que escanear los 13k articulos.
+  if (vacio(articulo) && vacio(serieLote) && vacio(descripcion)) {
+    return res.render('index', {
+      datos: null, articulo, serieLote, descripcion,
+      error: 'Ingrese al menos un criterio: codigo, serie/lote o descripcion.'
+    });
+  }
+
   try {
-    console.log('Parametros recibidos:', { criterio: txtArticulo, serie_lote: txtSerieLote });
+    console.log('Parametros recibidos:', { criterio: articulo, serie_lote: serieLote, descripcion });
     const pool = await sql.connect(dbConfig);
     console.log('Conectado a SQL Server');
     const result = await pool.request()
-      .input('criterio', sql.VarChar, txtArticulo || '')
-      .input('serie_lote', sql.VarChar, txtSerieLote || '')
+      .input('criterio', sql.VarChar, articulo)
+      .input('serie_lote', sql.VarChar, serieLote)
+      .input('descripcion', sql.VarChar, descripcion)   // NUEVO: 3er parametro del SP
       .execute('QINVENTARIO');
     console.log('Filas devueltas:', result.recordset.length);
     const mapa = {
@@ -56,11 +71,11 @@ app.post('/consultar', async (req, res) => {
       });
       return filtered;
     });
-    console.log('Datos filtrados:', JSON.stringify(datos[0]));
-    res.render('index', { datos, articulo: txtArticulo || '', serieLote: txtSerieLote || '' });
+    console.log('Datos filtrados:', datos.length ? JSON.stringify(datos[0]) : '(sin filas)');
+    res.render('index', { datos, articulo, serieLote, descripcion });
   } catch (err) {
     console.error('Error al consultar:', err);
-    res.render('index', { datos: [], articulo: txtArticulo || '', serieLote: txtSerieLote || '', error: err.message });
+    res.render('index', { datos: [], articulo, serieLote, descripcion, error: err.message });
   }
 });
 
